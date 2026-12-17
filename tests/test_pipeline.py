@@ -37,3 +37,13 @@ class QuestionParserTest(unittest.TestCase):
         retriever = RagRetriever([{"id": key, "title": "부재 관측"} for key in ("c", "a", "b")])
         self.assertEqual([doc["id"] for doc in retriever.retrieve("관측", top_k=2)], ["a", "b"])
         self.assertEqual(retriever.retrieve("관측", top_k=0), [])
+
+    def test_missing_and_unregistered_components_do_not_borrow_thresholds(self):
+        docs = [{"id": "doc", "component": "교각", "category": "component_threshold",
+                 "title": "교각 균열"}]
+        search = RagRetriever(docs)
+        for part in ("OTHER", "", None):
+            with self.subTest(part=part):
+                self.assertEqual(search.retrieve("균열", part, "component_threshold"), [])
+        self.assertEqual(search.retrieve("균열", "OTHER"), [])
+        self.assertEqual(search.retrieve("균열"), docs)

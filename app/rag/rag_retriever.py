@@ -20,6 +20,10 @@ class RagRetriever:
         if top_k < 1:
             return []
         component_label = COMPONENT_MAP.get(component_type)
+        if component_label is None and (
+            component_type is not None or category == "component_threshold"
+        ):
+            return []
         query_terms = _expand_query(
             " ".join(item for item in (question, requested_topic) if item)
         )
