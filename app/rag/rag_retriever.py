@@ -2,7 +2,37 @@
 import re
 from typing import Any
 
-from app.ontology.ontology_engine import COMPONENT_MAP
+from app.ontology.ontology_engine import COMPONENT_ALIASES, COMPONENT_MAP
+
+
+_GENERAL_TERMS = {"기록", "이력", "관측", "측정", "비교", "추이"}
+_LABELS = {
+    label: {name.lower() for name in (label, *COMPONENT_ALIASES[key])}
+    for key, label in COMPONENT_MAP.items()
+}
+_REQUEST_WORDS = re.compile(
+    r"(?:같은|해당|위치|부재|이전|최근|전체|과거|기존|최신|관련|대한|대해|지금까지|"
+    r"보여|알려|찾아|조회|확인|정리|설명|해줘|주세요|부탁|어떻게|뭐야|목록|내역|정보|데이터)"
+)
+
+
+def _matches_topic(terms: set[str], component: str, topics: list[str]) -> bool:
+    """세부 주제를 먼저 대조한다. 일반 요청어만으로 다른 측정의 근거를 고르지 않는다."""
+    matched = {topic for topic in topics if any(
+        term == topic.lower() or (len(topic) > 1 and term.startswith(topic.lower()))
+        for term in terms
+    )}
+    if not matched:
+        return False
+    if matched - _GENERAL_TERMS:
+        return True
+    labels = _LABELS[component]
+    return all(
+        re.sub(r"(?:의|에서|은|는|을|를|에)$", "", term) in labels
+        or term.startswith(tuple(_GENERAL_TERMS))
+        or _REQUEST_WORDS.match(term) or term[0].isdigit()
+        for term in terms
+    )
 
 
 class RagRetriever:
@@ -81,10 +111,7 @@ class RagRetriever:
 
         # 부재명은 검색 범위만 정한다. 주제가 지정된 문서는 주제도 일치해야 한다.
         topics = record.get("keywords", [])
-        if component_label and topics and not any(
-            term == topic.lower() or (len(topic) > 1 and term.startswith(topic.lower()))
-            for term in query_terms for topic in topics
-        ):
+        if component_label and topics and not _matches_topic(query_terms, component_label, topics):
             return 0
 
         searchable = " ".join(

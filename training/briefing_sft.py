@@ -1,6 +1,7 @@
 """합성 입력으로 브리핑 SFT 데이터 형식과 수치 보존 검사를 재현한다."""
 import json
 import re
+from collections.abc import Iterable
 from decimal import Decimal
 from typing import Literal
 
@@ -24,6 +25,21 @@ class Observation(BaseModel):
         if self.value is None or self.previous is None:
             return None
         return self.value - self.previous
+
+
+def audit_deltas(rows: Iterable[tuple[Observation, Decimal]]) -> dict[str, int]:
+    """직전·현재 관측이 모두 있는 행에서 입력 변화량의 오차를 집계한다."""
+    checked = mismatches = unchanged = 0
+    for observation, recorded in rows:
+        expected = observation.recent_delta
+        if expected is None:
+            continue
+        checked += 1
+        if expected != recorded:
+            mismatches += 1
+            if expected == 0:
+                unchanged += 1
+    return {"checked": checked, "mismatches": mismatches, "unchanged_mismatches": unchanged}
 
 
 def render(obs: Observation) -> str:

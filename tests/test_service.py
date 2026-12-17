@@ -53,6 +53,43 @@ class QueryIntegrationTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((result["status"], result["source_ids"]), ("no_match", []))
         select.assert_not_called()
 
+    async def test_monthly_count_accepts_particle_and_spacing_variants(self):
+        for text in ("이번 달 이슈가 몇 건이야?", "이번달 이슈는 몇건인가요?",
+                     "이번 달에 이슈가 총 몇 건 있어?", "이번 달 이슈 건수 알려주세요"):
+            with self.subTest(text=text):
+                data = (await self.client.post("/query", json={"question": text})).json()
+                self.assertEqual(data["source_ids"], ["C-01", "C-02", "T-01"])
+
+    async def test_component_filter_survives_monthly_followup(self):
+        for text in ("이번 달 교각 균열은 몇 건이야?", "교각의 이번 달 균열 건수",
+                     "이번달 교각 관측 목록"):
+            data = (await self.client.post("/query", json={"question": text})).json()
+            self.assertEqual(data["source_ids"], ["C-01", "C-02"])
+            self.assertEqual(data["context"]["component_type"], "PIER")
+            self.assertIn("2건 · 1곳", data["text"])
+        body = {"question": "그중 열화상만 보여줘", "previous": data["context"]}
+        result = (await self.client.post("/query", json=body)).json()
+        self.assertEqual(result["source_ids"], [])
+        self.assertEqual(result["status"], "no_match")
+
+    @patch("app.service.select_sources")
+    async def test_general_keywords_cannot_override_subject_or_period(self, select):
+        os.environ["RAIL_LOCAL_MODEL"] = "test"
+        for text in ("교각 온도 기록을 보여줘", "교각의 온도 이력을 알려줘", "교각 진동 측정 기록",
+                     "교각 풍속 측정 기록", "이번 달 교대 균열 건수", "교각 균열은 몇 건이야?", "지난달 교각 균열 건수",
+                     "이번 달 교각 균열 중 가장 큰 값은?", "그중 교각 균열만 보여줘"):
+            with self.subTest(text=text):
+                result = (await self.client.post("/query", json={"question": text})).json()
+                self.assertEqual((result["status"], result["source_ids"]), ("no_match", []))
+        select.assert_not_called()
+
+    async def test_explicit_subject_keeps_only_matching_records(self):
+        for text, ids in (("교각 균열 기록을 보여줘", ["P-01"]),
+                          ("교각의 최근 이력을 알려줘", ["P-02"]),
+                          ("바닥판 관측 이력을 보여줘", ["D-01"])):
+            data = (await self.client.post("/query", json={"question": text})).json()
+            self.assertEqual(data["source_ids"], ids)
+
     @patch("app.monthly.current_month", return_value=date(2027, 1, 1))
     async def test_monthly_followups_are_isolated_across_new_year(self, _):
         async def query(question, previous=None):

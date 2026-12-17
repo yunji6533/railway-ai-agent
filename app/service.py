@@ -5,7 +5,7 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.monthly import MonthContext, monthly_result
+from app.monthly import MonthContext, is_aggregate_question, monthly_result
 from app.ontology.ontology_engine import COMPONENT_MAP
 from app.question_parser import apply_conversation_context, parse_question
 from app.rag.rag_retriever import RagRetriever
@@ -73,14 +73,18 @@ async def select_sources(question: str, evidence: dict[str, str], model: str) ->
 
 
 async def answer(query: Query) -> Answer:
+    parsed = parse_question(query.question)
     monthly = monthly_result(
-        query.question, query.previous if isinstance(query.previous, MonthContext) else None
+        query.question, query.previous if isinstance(query.previous, MonthContext) else None,
+        parsed.component_type,
     )
     if monthly is not None:
         context, ids, summary = monthly
         return Answer(status="extract" if ids else "no_match", context=context, width_mm=None,
                       source_ids=ids, text=summary)
-    parsed = parse_question(query.question)
+    if is_aggregate_question(query.question):
+        return Answer(status="no_match", context=None, width_mm=None, source_ids=[],
+                      text="집계 조건을 확인해 주세요. 이번 달 또는 지난달의 관측을 조회할 수 있습니다.")
     if isinstance(query.previous, Context) and parsed.uses_context:
         if parsed.component_type in (None, query.previous.component_type):
             apply_conversation_context(parsed, [query.previous.model_dump()])
