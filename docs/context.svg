@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 348" role="img" aria-labelledby="title desc">
+<title id="title">교량 관측값과 후속 질문</title>
+<desc id="desc">이전 교각과 위치를 사용하고 새 균열 폭만 반영한다.</desc>
+<style>
+text{font-family:"Malgun Gothic","Apple SD Gothic Neo","Noto Sans CJK KR",sans-serif;font-size:18px;fill:#102f47}
+.h{font-weight:700;font-size:21px}.s{font-size:16px;fill:#476477}.b{font-size:18px;font-weight:700}.t{font-weight:700;fill:#006f60}.inv{font-weight:700;fill:#fff}.dim{fill:#98512b;font-weight:700}
+</style>
+<rect width="960" height="348" fill="#fff" rx="13"/>
+<g transform="translate(24,0)">
+<text x="0" y="39" class="h">01　첫 관측</text>
+<rect y="60" width="446" height="174" fill="#edf4f6" rx="13"/>
+<rect x="24" y="79" width="398" height="49" rx="9" fill="#fff"/>
+<text x="223" y="110" class="b" text-anchor="middle">P4 교각의 균열 폭은 0.2mm</text>
+<text x="81" y="161" class="s" text-anchor="middle">부재</text>
+<rect x="24" y="172" width="114" height="41" rx="7" fill="#d4e4ea"/>
+<text x="81" y="199" class="b" text-anchor="middle">교각</text>
+<text x="223" y="161" class="s" text-anchor="middle">위치</text>
+<rect x="166" y="172" width="114" height="41" rx="7" fill="#d4e4ea"/>
+<text x="223" y="199" class="b" text-anchor="middle">P4</text>
+<text x="365" y="161" class="s" text-anchor="middle">측정값</text>
+<rect x="308" y="172" width="114" height="41" rx="7" fill="#d4e4ea"/>
+<text x="365" y="199" class="b" text-anchor="middle">0.2 mm</text>
+<text x="0" y="269" class="b">처음 언급된 부재와 위치를 기록</text>
+</g>
+<g transform="translate(490,0)">
+<text x="0" y="39" class="h">02　후속 질문</text>
+<rect y="60" width="446" height="174" fill="#edf4f6" rx="13"/>
+<rect x="24" y="79" width="398" height="49" rx="9" fill="#fff"/>
+<text x="223" y="110" class="b" text-anchor="middle">같은 위치의 균열 폭은 0.3mm</text>
+<text x="81" y="161" class="s" text-anchor="middle">부재</text>
+<rect x="24" y="172" width="114" height="41" rx="7" fill="#d4e4ea"/>
+<text x="81" y="199" class="b" text-anchor="middle">교각</text>
+<text x="223" y="161" class="s" text-anchor="middle">위치</text>
+<rect x="166" y="172" width="114" height="41" rx="7" fill="#d4e4ea"/>
+<text x="223" y="199" class="b" text-anchor="middle">P4</text>
+<text x="365" y="161" class="s" text-anchor="middle">측정값</text>
+<rect x="308" y="172" width="114" height="41" rx="7" fill="#007663"/>
+<text x="365" y="199" class="inv" text-anchor="middle">0.3 mm</text>
+<text x="0" y="269" class="b">교각과 P4를 유지하고 측정값만 갱신</text>
+</g>
+<path d="M24 292H936" stroke="#dce5e8"/>
+<text x="24" y="324" class="s">가상 관측 예시 · 이전 답변에서 수치를 복사하지 않고 새 질문에 명시된 값을 우선</text>
+</svg>
