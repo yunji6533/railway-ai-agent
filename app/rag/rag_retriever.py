@@ -79,6 +79,14 @@ class RagRetriever:
             if record_component != normalized_component:
                 return 0
 
+        # 부재명은 검색 범위만 정한다. 주제가 지정된 문서는 주제도 일치해야 한다.
+        topics = record.get("keywords", [])
+        if component_label and topics and not any(
+            term == topic.lower() or (len(topic) > 1 and term.startswith(topic.lower()))
+            for term in query_terms for topic in topics
+        ):
+            return 0
+
         searchable = " ".join(
             [
                 record.get("title", ""),
@@ -137,7 +145,9 @@ def _expand_query(question: str) -> set[str]:
     terms = set(
         re.findall(r"[가-힣a-zA-Z]+|\d+(?:\.\d+)?", question.lower())
     )
-    return {term for term in terms if len(term) > 1 or term[0].isdigit()}
+    if terms.intersection({"폭은", "폭이", "폭을"}):
+        terms.add("폭")
+    return {term for term in terms if len(term) > 1 or term[0].isdigit() or term == "폭"}
 
 
 # 부재 필터가 맞는지 확인하는 함수

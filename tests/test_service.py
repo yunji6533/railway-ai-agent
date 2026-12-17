@@ -1,6 +1,8 @@
+import asyncio
 import json
 import os
 import unittest
+from datetime import date
 from unittest.mock import patch
 
 import httpx
@@ -42,6 +44,49 @@ class QueryIntegrationTest(unittest.IsolatedAsyncioTestCase):
         data = (await self.client.request("POST", "/query", json=body)).json()
         self.assertIsNone(data["context"]["location"])
         self.assertEqual(data["source_ids"], ["D-01"])
+
+    @patch("app.service.select_sources")
+    async def test_component_name_alone_cannot_trigger_generation(self, select):
+        os.environ["RAIL_LOCAL_MODEL"] = "test"
+        for text in ("교각의 온도는?", "교각 근처 맛집이 어디야?", "교각", "교각 폭우 예보", "바닥판의 균열 폭"):
+            result = (await self.client.post("/query", json={"question": text})).json()
+            self.assertEqual((result["status"], result["source_ids"]), ("no_match", []))
+        select.assert_not_called()
+
+    @patch("app.monthly.current_month", return_value=date(2027, 1, 1))
+    async def test_monthly_followups_are_isolated_across_new_year(self, _):
+        async def query(question, previous=None):
+            return (await self.client.post("/query", json={
+                "question": question, "previous": previous,
+            })).json()
+
+        now, last = await asyncio.gather(query("이번 달 이슈는 몇 건이야?"), query("지난달 이슈 목록"))
+        self.assertEqual(now["context"]["month"], "2027-01")
+        self.assertIn("3건 · 2곳", now["text"])
+        self.assertEqual(last["context"]["month"], "2026-12")
+        self.assertEqual(last["source_ids"], ["T-02"])
+        follow = "그중 균열만 보여 줘"
+        self.assertEqual((await query(follow))["status"], "no_match")
+        for a, b in [(now, last), (last, now)]:
+            result = await asyncio.gather(*[query(follow, q["context"]) for q in (a, b)])
+            by_month = {r["context"]["month"]: r for r in result}
+            self.assertEqual(by_month["2027-01"]["source_ids"], ["C-01", "C-02"])
+            self.assertEqual(by_month["2026-12"]["status"], "no_match")
+        changed = await query("지난달 이슈는 몇 건이야?", by_month["2027-01"]["context"])
+        self.assertEqual(changed["source_ids"], ["T-02"])
+        self.assertEqual((await query("그중 식당은?", now["context"]))["source_ids"], [])
+        self.assertEqual((await query("교각의 이력", now["context"]))["source_ids"], ["P-02"])
+
+    async def test_monthly_stream_and_invalid_context(self):
+        res = await self.client.post("/query", json={"question": "이번 달 이슈는 몇 건이야?"})
+        body = {"question": "그중 균열만 보여 줘", "previous": res.json()["context"]}
+        stream = await self.client.post("/query/stream", json=body)
+        events = list(map(json.loads, stream.text.splitlines()))
+        self.assertEqual(events[0]["source_ids"], ["C-01", "C-02"])
+        self.assertIn("2건 · 1곳", "".join(item["text"] for item in events[1:-1]))
+        self.assertEqual(events[-1]["type"], "done")
+        body["previous"]["month"] = "2026-13"
+        self.assertEqual((await self.client.post("/query", json=body)).status_code, 422)
 
     @patch("app.service.httpx.AsyncClient.post")
     async def test_model_output_is_restricted_to_retrieved_ids(self, post):

@@ -2,6 +2,7 @@
 
 import sqlite3
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 import uuid
 from contextlib import closing
@@ -74,6 +75,19 @@ class MessageRepositoryTest(unittest.TestCase):
             self.assertEqual([item["sequence"] for item in turns], [1, 2])
             self.assertEqual(turns[0]["input"], "안녕하세요")
             self.assertEqual(turns[1]["output"], "철도를 통과시키는 교량입니다.")
+
+    def test_concurrent_writers_get_distinct_sequences(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repository = MessageRepository(Path(directory) / "history.sqlite3")
+            conversation = repository.create_conversation_id()
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                jobs = [pool.submit(repository.save_turn, conversation, str(i), "응답")
+                        for i in range(12)]
+                for job in jobs:
+                    job.result()
+            turns = repository.get_turns(conversation)
+            self.assertEqual([t["sequence"] for t in turns], list(range(1, 13)))
+            self.assertEqual({t["input"] for t in turns}, {str(i) for i in range(12)})
 
     # 실패한 응답을 null 출력으로 저장할 수 있는지 검증하는 함수
     def test_allows_failed_turn_with_null_output(self):

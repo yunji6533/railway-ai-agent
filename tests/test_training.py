@@ -4,6 +4,14 @@ from training.briefing_sft import Observation, preserves_measurements, render, t
 
 
 class TrainingTest(unittest.TestCase):
+    def test_delta_compares_adjacent_observations(self):
+        from decimal import Decimal
+        widths = ["0.10", "0.30", "0.25"]
+        obs = Observation(kind="crack", previous=widths[-2], value=widths[-1])
+        self.assertEqual(obs.recent_delta, Decimal("-0.05"))
+        self.assertIsNone(Observation(kind="crack", value="0.10").recent_delta)
+        self.assertIsNone(Observation(kind="crack", previous="0.10").recent_delta)
+
     def test_value_order_and_units(self):
         obs = Observation(kind="crack", value="0.3", previous="0.2")
         self.assertTrue(preserves_measurements(obs, render(obs)))

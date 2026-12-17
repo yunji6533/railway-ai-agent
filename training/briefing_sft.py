@@ -4,7 +4,7 @@ import re
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 
 class Observation(BaseModel):
@@ -16,6 +16,14 @@ class Observation(BaseModel):
     @property
     def unit(self) -> str:
         return "mm" if self.kind == "crack" else "°C"
+
+    @computed_field
+    @property
+    def recent_delta(self) -> Decimal | None:
+        """직전 측정과 현재 측정이 모두 있어야 최근 변화량을 계산한다."""
+        if self.value is None or self.previous is None:
+            return None
+        return self.value - self.previous
 
 
 def render(obs: Observation) -> str:
