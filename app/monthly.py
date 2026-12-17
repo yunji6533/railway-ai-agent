@@ -44,13 +44,35 @@ def current_date() -> date:
 
 
 _PERIOD = re.compile(r"이번달|지난달|이번주|지난주|그중에서|그중에|그중|그가운데")
-_REQUEST = re.compile(
+_FILTERS = re.compile(
     r"(?:의|에|엔)?(균열|열화상)?(?:의)?"
     r"((?:이슈|관측|기록)(?:목록|내역|건수)?|내역|목록|건수)?"
-    r"(?:은|는|이|가|을|를|만)?(?:총)?"
-    r"(?:몇건(?:이야|인가요|이지|입니까|이에요|이었어|있어|있나요)?|"
-    r"(?:보여|알려|정리해)(?:줘요?|주세요))?"
 )
+_SHOW = r"(?:보여|알려|정리해)(?:줘요?|주세요)"
+_OCCURRENCE = r"(?:발생했|발생하였|있었|있)(?:어|어요|나요|니|습니까)"
+_PURPOSES = {
+    "count": re.compile(rf"(?:총)?몇건(?:이야|인가요|이지|입니까|이에요|이었어|{_OCCURRENCE})?"),
+    "exists": re.compile(_OCCURRENCE),
+    "latest": re.compile(rf"(?:가장)?(?:최근|최신)(?:건|이슈|관측|기록)(?:은|을|만)?(?:{_SHOW})?"),
+    "compare": re.compile(r"(?:과|와|이랑|랑)?비교(?:하면|해줘|해주세요|해줘요)?"),
+    "list": re.compile(rf"(?:{_SHOW})?"),
+}
+
+
+def _parse_request(text: str):
+    """필터와 요청 목적을 분리하고, 해석되지 않은 조건은 무시하지 않는다."""
+    filters = _FILTERS.match(text)
+    kind, topic = filters.groups()
+    tail = text[filters.end():]
+    # '가장'의 첫 글자를 조사 '가'로 잘못 떼지 않도록 원문을 먼저 확인한다.
+    suffixes = [tail]
+    if tail and tail[0] in "은는이가을를만":
+        suffixes.append(tail[1:])
+    for suffix in suffixes:
+        for purpose, pattern in _PURPOSES.items():
+            if pattern.fullmatch(suffix):
+                return kind, topic, purpose
+    return None
 
 
 def is_aggregate_question(question: str) -> bool:
@@ -87,6 +109,20 @@ def _in_period(day: date, context: PeriodContext) -> bool:
     return day.strftime("%Y-%m") == context.month
 
 
+def _select(rows, context: PeriodContext):
+    return [
+        (day, key, label, site) for day, key, label, site, part in rows
+        if _in_period(day, context) and (context.kind is None or label == context.kind)
+        and (context.component_type is None or part == context.component_type)
+    ]
+
+
+def _span(context: PeriodContext) -> str:
+    if isinstance(context, WeekContext):
+        return f"{context.week_start} ~ {context.week_start + timedelta(days=6)}"
+    return context.month
+
+
 def period_result(question: str, previous: PeriodContext | None, component: str | None = None):
     """기간만 바꾸는 질문은 필터를 유지하고, '그중'은 직전 집합 안에서만 찾는다."""
     compact = re.sub(r"\s+", "", question).rstrip("?.!？").upper()
@@ -100,13 +136,15 @@ def period_result(question: str, previous: PeriodContext | None, component: str 
     if not match:
         return None
     period = match.group()
-    request = _REQUEST.fullmatch(compact[match.end():])
+    request = _parse_request(compact[match.end():])
     if not request:
         return None
-    kind, topic = request.groups()
+    kind, topic, purpose = request
     today = current_date()
     if period.startswith("그"):
-        if previous is None or not (component or kind or topic):
+        if previous is None or purpose == "compare":
+            return None
+        if not (component or kind or topic) and purpose not in ("latest", "count"):
             return None
         if ((kind and previous.kind and kind != previous.kind)
                 or (component and previous.component_type and component != previous.component_type)):
@@ -123,17 +161,35 @@ def period_result(question: str, previous: PeriodContext | None, component: str 
         filters = ObservationFilters(kind=kind, component_type=component)
         context = _period_context(period, today, filters)
 
-    selected = [
-        (day, key, label, site) for day, key, label, site, part in _observations(today)
-        if _in_period(day, context) and (context.kind is None or label == context.kind)
-        and (context.component_type is None or part == context.component_type)
-    ]
-    if isinstance(context, WeekContext):
-        span = f"{context.week_start} ~ {context.week_start + timedelta(days=6)}"
-    else:
-        span = context.month
-    sites = {site for _, _, _, site in selected}
+    rows = _observations(today)
+    selected = _select(rows, context)
     scope = f"{COMPONENT_MAP[context.component_type]} " if context.component_type else ""
-    summary = f"{span} {scope}{context.kind or '전체'} 관측 {len(selected)}건 · {len(sites)}곳"
+    subject = f"{scope}{context.kind or '전체'} 관측"
+    if purpose == "compare":
+        if previous is None or type(previous) is not type(context):
+            return None
+        if (context.kind, context.component_type) != (previous.kind, previous.component_type):
+            return previous, [], "같은 관측 종류와 부재를 기준으로 비교해 주세요."
+        if previous == context:
+            return previous, [], "비교할 다른 기간을 지정해 주세요."
+        other = ("이번" if period.startswith("지난") else "지난") + period[-1]
+        if previous != _period_context(other, today, filters):
+            return None
+        # 직전 조회를 기준으로 유지하고 비교 대상의 출처까지 함께 반환한다.
+        current = _select(rows, previous)
+        delta = len(current) - len(selected)
+        change = f"{abs(delta)}건 {'증가' if delta > 0 else '감소'}" if delta else "변화 없음"
+        text = (f"{subject} · {_span(previous)} {len(current)}건, "
+                f"{_span(context)} {len(selected)}건 · {_span(context)} 대비 {change}")
+        return previous, [key for _, key, _, _ in current + selected], text
+
+    if purpose == "latest" and selected:
+        latest = max(row[0] for row in selected)
+        selected = [row for row in selected if row[0] == latest]
+        subject += f" · 최근 {latest}"
+    sites = {site for _, _, _, site in selected}
+    summary = f"{_span(context)} {subject} {len(selected)}건 · {len(sites)}곳"
+    if purpose == "exists":
+        summary = ("관측 기록이 있습니다. " if selected else "관측 기록이 없습니다. ") + summary
     details = [f"{key} {day} {site}구역 {label}" for day, key, label, site in selected]
     return context, [key for _, key, _, _ in selected], "\n".join([summary, *details])

@@ -181,6 +181,47 @@ class QueryIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["source_ids"], ["B"])
         self.assertIn("0.35 mm", result["text"])
 
+    @patch("app.monthly.current_date", return_value=date(2026, 12, 17))
+    async def test_count_and_presence_share_filters(self, _):
+        for question in ("이번 달 교각의 균열이 몇 건 발생했어?", "이번 달 교각 균열이 있었어?"):
+            data = (await self.client.post("/query", json={"question": question})).json()
+            self.assertEqual(data["source_ids"], ["C-01", "C-02"])
+            self.assertIn("교각 균열 관측 2건", data["text"])
+        self.assertIn("기록이 있습니다", data["text"])
+        none = (await self.client.post("/query", json={"question": "지난달 교각 균열이 있었어?"})).json()
+        self.assertIn("기록이 없습니다", none["text"])
+        self.assertEqual(none["source_ids"], [])
+
+    @patch("app.monthly.current_date", return_value=date(2026, 12, 17))
+    async def test_latest_keeps_date_ties_inside_the_requested_scope(self, _):
+        first = (await self.client.post("/query", json={"question": "이번 달 이슈 목록"})).json()
+        for question, ids in (("그중 가장 최근 건은?", ["C-02", "T-01"]),
+                              ("그중 균열의 최신 기록을 보여줘", ["C-02"])):
+            body = {"question": question, "previous": first["context"]}
+            data = (await self.client.post("/query", json=body)).json()
+            self.assertEqual(data["source_ids"], ids)
+            self.assertIn("2026-12-17", data["text"])
+            self.assertNotIn("C-01", data["text"])
+
+    @patch("app.monthly.current_date", return_value=date(2027, 1, 7))
+    async def test_comparison_uses_same_filters_and_keeps_original_period(self, _):
+        first = (await self.client.post("/query", json={"question": "이번 달 이슈 목록"})).json()
+        for question, ids in (("지난달과 비교하면?", ["C-01", "C-02", "T-01", "T-02"]),
+                              ("지난주와 비교하면?", [])):
+            body = {"question": question, "previous": first["context"]}
+            data = (await self.client.post("/query", json=body)).json()
+            self.assertEqual(data["source_ids"], ids)
+        body = {"question": "그중 균열만 보여줘", "previous": first["context"]}
+        subset = (await self.client.post("/query", json=body)).json()
+        body = {"question": "지난달과 비교하면?", "previous": subset["context"]}
+        result = (await self.client.post("/query", json=body)).json()
+        self.assertEqual(result["context"], subset["context"])
+        self.assertEqual(result["source_ids"], ["C-01", "C-02"])
+        self.assertIn("2027-01 2건, 2026-12 0건", result["text"])
+        self.assertIn("2건 증가", result["text"])
+        alone = (await self.client.post("/query", json={"question": "지난달과 비교하면?"})).json()
+        self.assertEqual(alone["status"], "no_match")
+
     async def test_monthly_stream_and_invalid_context(self):
         res = await self.client.post("/query", json={"question": "이번 달 이슈는 몇 건이야?"})
         body = {"question": "그중 균열만 보여 줘", "previous": res.json()["context"]}
