@@ -1,11 +1,13 @@
 """공개용 검색과 생성 경로. 운영 자료 대신 가상 부재 문서만 사용한다."""
 import os
+import re
 from typing import Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.monthly import MonthContext, is_aggregate_question, monthly_result
+from app.chat_api import _measurements
+from app.monthly import PeriodContext, is_aggregate_question, period_result
 from app.ontology.ontology_engine import COMPONENT_MAP
 from app.question_parser import apply_conversation_context, parse_question
 from app.rag.rag_retriever import RagRetriever
@@ -20,12 +22,12 @@ class Context(BaseModel):
 class Query(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     question: str = Field(min_length=1, max_length=500)
-    previous: Context | MonthContext | None = None
+    previous: Context | PeriodContext | None = None
 
 
 class Answer(BaseModel):
     status: Literal["no_match", "extract", "generated", "fallback"]
-    context: Context | MonthContext | None
+    context: Context | PeriodContext | None
     width_mm: float | None
     source_ids: list[str]
     text: str
@@ -72,19 +74,27 @@ async def select_sources(question: str, evidence: dict[str, str], model: str) ->
     return ids
 
 
+def _asks_for_width(question: str) -> bool:
+    text = re.sub(r"\s+", "", question).lower()
+    return bool(re.search(r"몇(?:mm|㎜|밀리)", text) or (
+        re.search(r"균열|크랙|폭", text)
+        and re.search(r"얼마|수치|측정값|폭(?:은|이|을)?(?:알려|보여|몇|어떻게|[?？]|$)", text)
+    ))
+
+
 async def answer(query: Query) -> Answer:
     parsed = parse_question(query.question)
-    monthly = monthly_result(
-        query.question, query.previous if isinstance(query.previous, MonthContext) else None,
+    period = period_result(
+        query.question, query.previous if isinstance(query.previous, PeriodContext) else None,
         parsed.component_type,
     )
-    if monthly is not None:
-        context, ids, summary = monthly
+    if period is not None:
+        context, ids, summary = period
         return Answer(status="extract" if ids else "no_match", context=context, width_mm=None,
                       source_ids=ids, text=summary)
     if is_aggregate_question(query.question):
         return Answer(status="no_match", context=None, width_mm=None, source_ids=[],
-                      text="집계 조건을 확인해 주세요. 이번 달 또는 지난달의 관측을 조회할 수 있습니다.")
+                      text="이번 달·지난달 또는 이번 주·지난주 중 조회 기간과 관측 조건을 지정해 주세요.")
     if isinstance(query.previous, Context) and parsed.uses_context:
         if parsed.component_type in (None, query.previous.component_type):
             apply_conversation_context(parsed, [query.previous.model_dump()])
@@ -95,6 +105,12 @@ async def answer(query: Query) -> Answer:
     context = Context(component_type=part, location=parsed.location)
     rows = SEARCH.retrieve(parsed.text, part, top_k=3)
     evidence = {row["id"]: row["content"] for row in rows}
+    if _asks_for_width(query.question):
+        evidence = {key: text for key, text in evidence.items()
+                    if any(unit == "mm" for _, unit in _measurements(text))}
+        if not evidence:
+            return Answer(status="no_match", context=context, width_mm=None, source_ids=[],
+                          text="검색한 기록에서 균열 폭의 실측값(mm)을 확인할 수 없습니다.")
     if not evidence:
         return Answer(status="no_match", context=context, width_mm=parsed.width_mm,
                       source_ids=[], text="해당 부재로 검색된 기록이 없습니다.")

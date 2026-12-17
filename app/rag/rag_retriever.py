@@ -24,12 +24,11 @@ def _matches_topic(terms: set[str], component: str, topics: list[str]) -> bool:
     )}
     if not matched:
         return False
-    if matched - _GENERAL_TERMS:
-        return True
     labels = _LABELS[component]
     return all(
         re.sub(r"(?:의|에서|은|는|을|를|에)$", "", term) in labels
-        or term.startswith(tuple(_GENERAL_TERMS))
+        or term.startswith(tuple(_GENERAL_TERMS | matched))
+        or term.startswith(("mm", "발견", "나타남", "측정값", "얼마", "밀리", "수치", "몇밀리"))
         or _REQUEST_WORDS.match(term) or term[0].isdigit()
         for term in terms
     )

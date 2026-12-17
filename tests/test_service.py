@@ -90,7 +90,7 @@ class QueryIntegrationTest(unittest.IsolatedAsyncioTestCase):
             data = (await self.client.post("/query", json={"question": text})).json()
             self.assertEqual(data["source_ids"], ids)
 
-    @patch("app.monthly.current_month", return_value=date(2027, 1, 1))
+    @patch("app.monthly.current_date", return_value=date(2027, 1, 1))
     async def test_monthly_followups_are_isolated_across_new_year(self, _):
         async def query(question, previous=None):
             return (await self.client.post("/query", json={
@@ -113,6 +113,73 @@ class QueryIntegrationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(changed["source_ids"], ["T-02"])
         self.assertEqual((await query("그중 식당은?", now["context"]))["source_ids"], [])
         self.assertEqual((await query("교각의 이력", now["context"]))["source_ids"], ["P-02"])
+
+    @patch("app.monthly.current_date", return_value=date(2027, 1, 7))
+    async def test_period_only_followup_keeps_filters_across_new_year(self, _):
+        first = (await self.client.post("/query", json={"question": "이번 달 교각 균열은 몇 건이야?"})).json()
+        for question in ("그럼 지난달은?", "그러면 지난 달에는 몇 건이었어?", "지난달 건수는?"):
+            body = {"question": question, "previous": first["context"]}
+            result = (await self.client.post("/query", json=body)).json()
+            self.assertEqual(result["context"], {"month": "2026-12", "component_type": "PIER", "kind": "균열"})
+            self.assertEqual(result["source_ids"], [])
+            self.assertIn("교각 균열 관측 0건", result["text"])
+        alone = (await self.client.post("/query", json={"question": "그럼 지난달은?"})).json()
+        self.assertIsNone(alone["context"])
+
+    @patch("app.monthly.current_date", return_value=date(2026, 12, 17))
+    async def test_weekly_sources_and_stream_match_the_date_range(self, _):
+        body = {"question": "지난주 교각 균열 기록을 알려줘"}
+        result = (await self.client.post("/query", json=body)).json()
+        self.assertEqual(result["context"]["week_start"], "2026-12-07")
+        self.assertEqual(result["source_ids"], ["C-01"])
+        self.assertIn("2026-12-07 ~ 2026-12-13", result["text"])
+        self.assertIn("2026-12-10", result["text"])
+        stream = await self.client.post("/query/stream", json=body)
+        events = list(map(json.loads, stream.text.splitlines()))
+        self.assertEqual(events[0]["context"], result["context"])
+        self.assertEqual("".join(e["text"] for e in events[1:-1]), result["text"])
+        follow = {"question": "그럼 이번 주는?", "previous": result["context"]}
+        current = (await self.client.post("/query", json=follow)).json()
+        self.assertEqual(current["source_ids"], ["C-02"])
+        follow["previous"]["week_start"] = "2026-12-08"
+        self.assertEqual((await self.client.post("/query", json=follow)).status_code, 422)
+
+    @patch("app.monthly.current_date", return_value=date(2027, 1, 4))
+    async def test_week_crossing_year_boundary_and_subset(self, _):
+        week = (await self.client.post("/query", json={"question": "지난주 관측 목록"})).json()
+        self.assertEqual(week["context"]["week_start"], "2026-12-28")
+        self.assertEqual(set(week["source_ids"]), {"T-02", "C-01"})
+        body = {"question": "그중 균열만 보여 줘", "previous": week["context"]}
+        cracks = (await self.client.post("/query", json=body)).json()
+        self.assertEqual(cracks["source_ids"], ["C-01"])
+        follow = {"question": "그중 열화상만 보여줘", "previous": cracks["context"]}
+        conflict = (await self.client.post("/query", json=follow)).json()
+        self.assertEqual(conflict["source_ids"], [])
+        self.assertEqual(conflict["context"], cracks["context"])
+
+    @patch("app.service.select_sources")
+    async def test_no_unverified_numeric_answers_or_unrelated_periods(self, select):
+        os.environ["RAIL_LOCAL_MODEL"] = "test"
+        for text in ("교각의 균열 폭은 몇 mm인가요?", "교각 균열폭이 얼마야?", "교각 균열 폭 알려줘",
+                     "지난해 교각 균열 기록", "어제 교각 균열", "교각 균열 온도 기록을 보여줘"):
+            with self.subTest(text=text):
+                result = (await self.client.post("/query", json={"question": text})).json()
+                self.assertEqual(result["status"], "no_match")
+                self.assertEqual(result["source_ids"], [])
+                self.assertIsNone(result["width_mm"])
+        select.assert_not_called()
+
+    async def test_numeric_request_keeps_only_evidence_with_width(self):
+        from app.rag.rag_retriever import RagRetriever
+        docs = [{"id": key, "component": "교각", "title": "교각 균열 폭", "content": text,
+                 "keywords": ["균열", "폭"]} for key, text in (
+                     ("A", "균열 폭을 기록했습니다."), ("B", "교각 균열 폭 0.35 mm"),
+                     ("C", "관측 시 기온 18°C"))]
+        with patch("app.service.SEARCH", RagRetriever(docs)):
+            body = {"question": "교각의 균열 폭은 몇 mm인가요?"}
+            result = (await self.client.post("/query", json=body)).json()
+        self.assertEqual(result["source_ids"], ["B"])
+        self.assertIn("0.35 mm", result["text"])
 
     async def test_monthly_stream_and_invalid_context(self):
         res = await self.client.post("/query", json={"question": "이번 달 이슈는 몇 건이야?"})

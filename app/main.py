@@ -19,7 +19,7 @@ async def stream(body: Query):
     result = await answer(body)
 
     async def events():
-        yield ndjson({"type": "evidence", **result.model_dump(exclude={"text"})})
+        yield ndjson({"type": "evidence", **result.model_dump(mode="json", exclude={"text"})})
         async for chunk in _stream_verified_answer(result.text):
             yield chunk
         yield ndjson({"type": "done"})
